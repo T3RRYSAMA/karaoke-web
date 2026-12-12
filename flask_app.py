@@ -54,24 +54,47 @@ def get_songs():
     if sort_order not in ['ASC', 'DESC']:
         sort_order = 'ASC'
     
-    # Construir consulta
-    query = "SELECT * FROM Songs"
-    count_query = "SELECT COUNT(*) FROM Songs"
+    # Construir consulta calculando NumPlayed real desde Scores
+    base_from = """
+        FROM Songs
+        LEFT JOIN Scores ON Songs.id = Scores.SongID
+    """
+    where_clause = ""
     params = []
     
     if search:
-        query += " WHERE Artist LIKE ? OR Title LIKE ?"
-        count_query += " WHERE Artist LIKE ? OR Title LIKE ?"
+        where_clause = " WHERE Songs.Artist LIKE ? OR Songs.Title LIKE ?"
         search_term = f"%{search}%"
         params = [search_term, search_term]
     
-    # Obtener total
+    # Obtener total de canciones
     cursor = conn.cursor()
+    count_query = f"SELECT COUNT(DISTINCT Songs.id) {base_from} {where_clause}"
     cursor.execute(count_query, params)
     total = cursor.fetchone()[0]
     
-    # Ordenar y paginar
-    query += f" ORDER BY {sort_by} {sort_order} LIMIT ? OFFSET ?"
+    # Mapear ordenamiento (alias NumPlayed corresponde al COUNT real)
+    order_mapping = {
+        'Artist': 'Songs.Artist',
+        'Title': 'Songs.Title',
+        'NumPlayed': 'NumPlayed',
+        'DateAdded': 'Songs.DateAdded'
+    }
+    order_col = order_mapping[sort_by]
+    
+    query = f"""
+        SELECT 
+            Songs.id,
+            Songs.Artist,
+            Songs.Title,
+            COUNT(Scores.id) AS NumPlayed,
+            Songs.DateAdded
+        {base_from}
+        {where_clause}
+        GROUP BY Songs.id
+        ORDER BY {order_col} {sort_order}
+        LIMIT ? OFFSET ?
+    """
     offset = (page - 1) * per_page
     params.extend([per_page, offset])
     
