@@ -6,8 +6,9 @@ from pathlib import Path
 
 app = Flask(__name__)
 
-# Configuración
-DB_PATH = 'HighscoreDB.sqlite'
+# Configuración: siempre lee HighscoreDB.sqlite ubicado junto a este archivo
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = str(BASE_DIR / 'HighscoreDB.sqlite')
 
 def get_db_connection():
     """Conectar a la base de datos"""
@@ -54,44 +55,48 @@ def get_songs():
     if sort_order not in ['ASC', 'DESC']:
         sort_order = 'ASC'
     
-    # Construir consulta calculando NumPlayed real desde Scores
-    base_from = """
-        FROM Songs
-        LEFT JOIN Scores ON Songs.id = Scores.SongID
-    """
     where_clause = ""
     params = []
     
     if search:
-        where_clause = " WHERE Songs.Artist LIKE ? OR Songs.Title LIKE ?"
+        where_clause = " WHERE s.Artist LIKE ? OR s.Title LIKE ?"
         search_term = f"%{search}%"
         params = [search_term, search_term]
     
     # Obtener total de canciones
     cursor = conn.cursor()
-    count_query = f"SELECT COUNT(DISTINCT Songs.id) {base_from} {where_clause}"
+    count_query = f"SELECT COUNT(*) FROM Songs s {where_clause}"
     cursor.execute(count_query, params)
     total = cursor.fetchone()[0]
     
-    # Mapear ordenamiento (alias NumPlayed corresponde al COUNT real)
+    # Mapear ordenamiento
     order_mapping = {
-        'Artist': 'Songs.Artist',
-        'Title': 'Songs.Title',
+        'Artist': 's.Artist',
+        'Title': 's.Title',
         'NumPlayed': 'NumPlayed',
-        'DateAdded': 'Songs.DateAdded'
+        'DateAdded': 's.DateAdded'
     }
     order_col = order_mapping[sort_by]
     
+    # Cuenta puntajes en Scores coincidiendo por SongID o por Artista+Título normalizados
     query = f"""
         SELECT 
-            Songs.id,
-            Songs.Artist,
-            Songs.Title,
-            COUNT(Scores.id) AS NumPlayed,
-            Songs.DateAdded
-        {base_from}
+            s.id,
+            s.Artist,
+            s.Title,
+            (
+                SELECT COUNT(*)
+                FROM Scores sc
+                LEFT JOIN Songs s2 ON sc.SongID = s2.id
+                WHERE sc.SongID = s.id
+                   OR (
+                       LOWER(TRIM(COALESCE(s2.Artist, ''))) = LOWER(TRIM(COALESCE(s.Artist, '')))
+                       AND LOWER(TRIM(COALESCE(s2.Title, ''))) = LOWER(TRIM(COALESCE(s.Title, '')))
+                   )
+            ) AS NumPlayed,
+            s.DateAdded
+        FROM Songs s
         {where_clause}
-        GROUP BY Songs.id
         ORDER BY {order_col} {sort_order}
         LIMIT ? OFFSET ?
     """
@@ -383,6 +388,6 @@ if __name__ == '__main__':
     # Verificar que la base de datos existe
     if not Path(DB_PATH).exists():
         print(f"Error: No se encuentra el archivo {DB_PATH}")
-        print("Coloca el archivo HighscoreDB.sqlite en la misma carpeta que app.py")
+        print("Coloca el archivo HighscoreDB.sqlite en la misma carpeta que flask_app.py")
     else:
         app.run(debug=True, host='0.0.0.0', port=5000)
