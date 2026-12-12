@@ -18,15 +18,13 @@ def get_db_connection():
 
 def timestamp_to_datetime(timestamp):
     """Convertir timestamp de Vocaluxe a fecha legible"""
-    # Los timestamps de Vocaluxe parecen ser ticks de .NET
-    # Convertimos dividiendo por 10,000,000 (ticks por segundo)
+    # Los timestamps de Vocaluxe son ticks de .NET (10,000,000 ticks por segundo)
     try:
         if timestamp:
-            # Convertir ticks .NET a segundos Unix
             unix_time = (timestamp - 621355968000000000) / 10000000
             dt = datetime.fromtimestamp(unix_time)
             return dt.strftime('%Y-%m-%d %H:%M:%S')
-    except:
+    except Exception:
         return "Fecha desconocida"
     return "Fecha desconocida"
 
@@ -43,7 +41,7 @@ def get_songs():
     # Parámetros de filtro
     search = request.args.get('search', '').strip()
     sort_by = request.args.get('sort_by', 'Title')
-    sort_order = request.args.get('sort_order', 'ASC')
+    sort_order = request.args.get('sort_order', 'ASC').upper()
     page = int(request.args.get('page', 1))
     per_page = int(request.args.get('per_page', 20))
     
@@ -55,49 +53,44 @@ def get_songs():
     if sort_order not in ['ASC', 'DESC']:
         sort_order = 'ASC'
     
+    base_from = """
+        FROM Songs
+        LEFT JOIN Scores ON Songs.id = Scores.SongID
+    """
     where_clause = ""
     params = []
     
     if search:
-        where_clause = " WHERE s.Artist LIKE ? OR s.Title LIKE ?"
+        where_clause = " WHERE Songs.Artist LIKE ? OR Songs.Title LIKE ?"
         search_term = f"%{search}%"
         params = [search_term, search_term]
     
     # Obtener total de canciones
     cursor = conn.cursor()
-    count_query = f"SELECT COUNT(*) FROM Songs s {where_clause}"
+    count_query = f"SELECT COUNT(DISTINCT Songs.id) {base_from} {where_clause}"
     cursor.execute(count_query, params)
     total = cursor.fetchone()[0]
     
-    # Mapear ordenamiento
+    # Mapear ordenamiento (desempate alfabético por Título)
     order_mapping = {
-        'Artist': 's.Artist',
-        'Title': 's.Title',
-        'NumPlayed': 'NumPlayed',
-        'DateAdded': 's.DateAdded'
+        'Artist': f'Songs.Artist COLLATE NOCASE {sort_order}, Songs.Title COLLATE NOCASE ASC',
+        'Title': f'Songs.Title COLLATE NOCASE {sort_order}, Songs.Artist COLLATE NOCASE ASC',
+        'NumPlayed': f'NumPlayed {sort_order}, Songs.Title COLLATE NOCASE ASC',
+        'DateAdded': f'Songs.DateAdded {sort_order}, Songs.Title COLLATE NOCASE ASC'
     }
-    order_col = order_mapping[sort_by]
+    order_clause = order_mapping[sort_by]
     
-    # Cuenta puntajes en Scores coincidiendo por SongID o por Artista+Título normalizados
     query = f"""
         SELECT 
-            s.id,
-            s.Artist,
-            s.Title,
-            (
-                SELECT COUNT(*)
-                FROM Scores sc
-                LEFT JOIN Songs s2 ON sc.SongID = s2.id
-                WHERE sc.SongID = s.id
-                   OR (
-                       LOWER(TRIM(COALESCE(s2.Artist, ''))) = LOWER(TRIM(COALESCE(s.Artist, '')))
-                       AND LOWER(TRIM(COALESCE(s2.Title, ''))) = LOWER(TRIM(COALESCE(s.Title, '')))
-                   )
-            ) AS NumPlayed,
-            s.DateAdded
-        FROM Songs s
+            Songs.id,
+            Songs.Artist,
+            Songs.Title,
+            COUNT(Scores.id) AS NumPlayed,
+            Songs.DateAdded
+        {base_from}
         {where_clause}
-        ORDER BY {order_col} {sort_order}
+        GROUP BY Songs.id
+        ORDER BY {order_clause}
         LIMIT ? OFFSET ?
     """
     offset = (page - 1) * per_page
@@ -106,7 +99,6 @@ def get_songs():
     cursor.execute(query, params)
     songs = cursor.fetchall()
     
-    # Formatear resultados
     result = []
     for song in songs:
         result.append({
@@ -137,10 +129,11 @@ def get_scores():
     # Parámetros de filtro
     player = request.args.get('player', '').strip()
     song = request.args.get('song', '').strip()
+    artist = request.args.get('artist', '').strip()
     difficulty = request.args.get('difficulty', '').strip()
     mode = request.args.get('mode', '').strip()
     sort_by = request.args.get('sort_by', 'Date')
-    sort_order = request.args.get('sort_order', 'DESC')
+    sort_order = request.args.get('sort_order', 'DESC').upper()
     search = request.args.get('search', '').strip()
     page = int(request.args.get('page', 1))
     per_page = int(request.args.get('per_page', 20))
@@ -153,7 +146,6 @@ def get_scores():
     if sort_order not in ['ASC', 'DESC']:
         sort_order = 'DESC'
     
-    # Construir consulta con JOIN
     query = """
         SELECT 
             Scores.*,
@@ -175,7 +167,6 @@ def get_scores():
     params = []
     count_params = []
     
-    # Aplicar filtros
     if player:
         query += " AND Scores.PlayerName LIKE ?"
         count_query += " AND Scores.PlayerName LIKE ?"
@@ -187,10 +178,15 @@ def get_scores():
         query += " AND (Songs.Title LIKE ? OR Songs.Artist LIKE ?)"
         count_query += " AND (Songs.Title LIKE ? OR Songs.Artist LIKE ?)"
         song_term = f"%{song}%"
-        params.append(song_term)
-        params.append(song_term)
-        count_params.append(song_term)
-        count_params.append(song_term)
+        params.extend([song_term, song_term])
+        count_params.extend([song_term, song_term])
+
+    if artist:
+        query += " AND Songs.Artist LIKE ?"
+        count_query += " AND Songs.Artist LIKE ?"
+        artist_term = f"%{artist}%"
+        params.append(artist_term)
+        count_params.append(artist_term)
     
     if difficulty and difficulty != 'all':
         query += " AND Scores.Difficulty = ?"
@@ -198,7 +194,6 @@ def get_scores():
         params.append(int(difficulty))
         count_params.append(int(difficulty))
     
-    # Filtro por modo
     if mode and mode != 'all':
         if mode == 'normal':
             query += " AND Scores.Medley = 0 AND Scores.Duet = 0 AND Scores.ShortSong = 0"
@@ -220,23 +215,20 @@ def get_scores():
         params.extend([search_term, search_term, search_term])
         count_params.extend([search_term, search_term, search_term])
     
-    # Obtener total
     cursor = conn.cursor()
     cursor.execute(count_query, count_params)
     total = cursor.fetchone()[0]
     
-    # Mapear columnas de ordenamiento
     column_mapping = {
-        'PlayerName': 'Scores.PlayerName',
-        'Title': 'Songs.Title',
-        'Artist': 'Songs.Artist',
+        'PlayerName': 'Scores.PlayerName COLLATE NOCASE',
+        'Title': 'Songs.Title COLLATE NOCASE',
+        'Artist': 'Songs.Artist COLLATE NOCASE',
         'Score': 'Scores.Score',
         'Difficulty': 'Scores.Difficulty',
         'Date': 'Scores.Date'
     }
     
-    # Ordenar y paginar
-    order_column = column_mapping.get(sort_by, 'Scores.Score')
+    order_column = column_mapping.get(sort_by, 'Scores.Date')
     query += f" ORDER BY {order_column} {sort_order}, Scores.Score DESC LIMIT ? OFFSET ?"
     offset = (page - 1) * per_page
     params.extend([per_page, offset])
@@ -244,14 +236,12 @@ def get_scores():
     cursor.execute(query, params)
     scores = cursor.fetchall()
     
-    # Mapear dificultad a texto
     difficulty_map = {
         0: "Fácil",
         1: "Medio", 
         2: "Difícil"
     }
     
-    # Función para obtener texto del modo
     def get_mode_text(medley, duet, short_song):
         modes = []
         if medley:
@@ -264,7 +254,6 @@ def get_scores():
             modes.append("Normal")
         return " + ".join(modes)
     
-    # Formatear resultados
     result = []
     for score in scores:
         mode_text = get_mode_text(score['Medley'], score['Duet'], score['ShortSong'])
@@ -304,7 +293,6 @@ def get_stats():
     conn = get_db_connection()
     cursor = conn.cursor()
     
-    # Estadísticas básicas
     cursor.execute("SELECT COUNT(*) FROM Songs")
     total_songs = cursor.fetchone()[0]
     
@@ -353,7 +341,6 @@ def get_mode_stats():
     conn = get_db_connection()
     cursor = conn.cursor()
     
-    # Obtener estadísticas por modo
     cursor.execute("""
         SELECT 
             COUNT(*) as total,
@@ -385,7 +372,6 @@ def favicon():
                                'favicon.ico', mimetype='image/vnd.microsoft.icon')
 
 if __name__ == '__main__':
-    # Verificar que la base de datos existe
     if not Path(DB_PATH).exists():
         print(f"Error: No se encuentra el archivo {DB_PATH}")
         print("Coloca el archivo HighscoreDB.sqlite en la misma carpeta que flask_app.py")

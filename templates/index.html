@@ -108,13 +108,16 @@
             max-width: 400px;
             box-shadow: 0 4px 6px rgba(0,0,0,0.1);
         }
-        .sortable-header {
+        .sortable-header,
+        .sortable-header-modal {
             cursor: pointer;
             user-select: none;
             transition: background-color 0.2s;
         }
-        .sortable-header:hover {
-            background-color: rgba(0, 0, 0, 0.05);
+        .table-dark .sortable-header:hover,
+        .table-dark .sortable-header-modal:hover {
+            background-color: #343a40;
+            color: #fff;
         }
         .sort-icon {
             margin-left: 5px;
@@ -123,7 +126,7 @@
         }
         .sort-icon.active {
             opacity: 1;
-            color: #6f42c1;
+            color: #b794f4;
         }
         .pagination .page-item.active .page-link {
             background-color: #6f42c1;
@@ -206,7 +209,7 @@
         <!-- Contenido de pestañas -->
         <div class="tab-content" id="myTabContent">
             
-            <!-- Pestaña de Puntajes (igual que antes) -->
+            <!-- Pestaña de Puntajes -->
             <div class="tab-pane fade show active" id="scores" role="tabpanel">
                 <div class="row mb-3">
                     <div class="col-md-2">
@@ -296,7 +299,7 @@
                 </div>
             </div>
 
-            <!-- Pestaña de Canciones (con filas clickeables) -->
+            <!-- Pestaña de Canciones -->
             <div class="tab-pane fade" id="songs" role="tabpanel">
                 <div class="row mb-3">
                     <div class="col-md-6 offset-md-3">
@@ -354,7 +357,7 @@
                 </div>
             </div>
 
-            <!-- Pestaña de Jugadores (con badges clickeables) -->
+            <!-- Pestaña de Jugadores -->
             <div class="tab-pane fade" id="players" role="tabpanel">
                 <div class="row mb-3">
                     <div class="col-md-6 offset-md-3">
@@ -500,7 +503,6 @@
         let currentModalPage = 1;
         let perPage = 20;
 
-        // Función para sincronizar todos los desplegables de registros por página
         function syncPerPageSelects() {
             document.querySelectorAll('.per-page-select').forEach(select => {
                 select.value = perPage;
@@ -519,16 +521,23 @@
         let modalSortBy = 'Score';
         let modalSortOrder = 'DESC';
 
-        // Estado del modal (qué estamos viendo)
+        // Estado del modal
         let modalType = null; // 'song' o 'player'
-        let modalFilterValue = ''; // título de canción o nombre de jugador
+        let modalFilterValue = '';
+        let modalArtistFilter = '';
 
-        // Función para formatear números
         function formatNumber(num) {
             return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
         }
 
-        // Función para actualizar iconos de ordenamiento
+        function escapeJsStr(str) {
+            return (str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        }
+
+        function getDefaultSortOrder(column) {
+            return ['NumPlayed', 'Score', 'Date', 'DateAdded'].includes(column) ? 'DESC' : 'ASC';
+        }
+
         function updateSortIcons(tableType, sortBy, sortOrder) {
             if (tableType === 'scores') {
                 document.querySelectorAll('#scores-table .sort-icon').forEach(icon => {
@@ -563,7 +572,6 @@
             }
         }
 
-        // Función para manejar clics en encabezados ordenables
         function setupSortableHeaders() {
             // Encabezados de puntajes
             document.querySelectorAll('#scores-table .sortable-header').forEach(header => {
@@ -573,7 +581,7 @@
                         scoresSortOrder = scoresSortOrder === 'ASC' ? 'DESC' : 'ASC';
                     } else {
                         scoresSortBy = column;
-                        scoresSortOrder = 'ASC';
+                        scoresSortOrder = getDefaultSortOrder(column);
                     }
                     updateSortIcons('scores', scoresSortBy, scoresSortOrder);
                     loadScores(1);
@@ -588,7 +596,7 @@
                         songsSortOrder = songsSortOrder === 'ASC' ? 'DESC' : 'ASC';
                     } else {
                         songsSortBy = column;
-                        songsSortOrder = 'ASC';
+                        songsSortOrder = getDefaultSortOrder(column);
                     }
                     updateSortIcons('songs', songsSortBy, songsSortOrder);
                     loadSongs(1, document.getElementById('search-songs').value);
@@ -603,7 +611,7 @@
                         modalSortOrder = modalSortOrder === 'ASC' ? 'DESC' : 'ASC';
                     } else {
                         modalSortBy = column;
-                        modalSortOrder = 'ASC';
+                        modalSortOrder = getDefaultSortOrder(column);
                     }
                     updateSortIcons('modal', modalSortBy, modalSortOrder);
                     loadModalScores(1);
@@ -611,7 +619,6 @@
             });
         }
 
-        // Función para cargar estadísticas
         async function loadStats() {
             try {
                 const response = await fetch('/api/stats');
@@ -631,7 +638,7 @@
                     topPlayersBody.innerHTML += `
                         <tr>
                             <td>${index + 1}</td>
-                            <td><span class="player-badge" onclick="openPlayerModal('${player.player.replace(/'/g, "\\'")}')">${player.player}</span></td>
+                            <td><span class="player-badge" onclick="openPlayerModal('${escapeJsStr(player.player)}')">${player.player}</span></td>
                             <td>${formatNumber(player.plays)}</td>
                         </tr>
                     `;
@@ -641,7 +648,6 @@
             }
         }
 
-        // Función para cargar jugadores
         async function loadPlayers(filter = '') {
             try {
                 const response = await fetch('/api/players');
@@ -661,7 +667,7 @@
                     const col = document.createElement('div');
                     col.className = 'col-md-3 col-sm-6 mb-2';
                     col.innerHTML = `
-                        <div class="player-badge" onclick="openPlayerModal('${player.replace(/'/g, "\\'")}')">
+                        <div class="player-badge" onclick="openPlayerModal('${escapeJsStr(player)}')">
                             <i class="fas fa-user"></i> ${player}
                         </div>
                     `;
@@ -672,7 +678,6 @@
             }
         }
 
-        // Función para cargar puntajes
         async function loadScores(page = 1) {
             try {
                 const playerFilter = document.getElementById('search-player').value;
@@ -706,8 +711,8 @@
                     if (score.medley && score.duet) modeClass = 'badge-mode-combo';
                     
                     row.innerHTML = `
-                        <td><span class="player-badge" onclick="openPlayerModal('${score.player.replace(/'/g, "\\'")}')">${score.player}</span></td>
-                        <td><span class="song-clickable" onclick="openSongModal('${score.title.replace(/'/g, "\\'")}', '${score.artist.replace(/'/g, "\\'")}')">${score.title}</span></td>
+                        <td><span class="player-badge" onclick="openPlayerModal('${escapeJsStr(score.player)}')">${score.player}</span></td>
+                        <td><span class="song-clickable" onclick="openSongModal('${escapeJsStr(score.title)}', '${escapeJsStr(score.artist)}')">${score.title}</span></td>
                         <td>${score.artist}</td>
                         <td><span class="badge bg-primary">${formatNumber(score.score)}</span></td>
                         <td><span class="badge badge-difficulty-${score.difficulty}">${score.difficulty_text}</span></td>
@@ -720,7 +725,6 @@
                 document.getElementById('scores-info').innerHTML = `
                     Mostrando ${((page - 1) * perPage) + 1} a ${Math.min(page * perPage, data.total)} de ${formatNumber(data.total)} registros
                     ${(playerFilter || songFilter || difficultyFilter !== 'all' || modeFilter !== 'all') ? '(filtrados)' : ''}
-                    ${scoresSortBy !== 'Score' || scoresSortOrder !== 'DESC' ? `(ordenado por ${scoresSortBy} ${scoresSortOrder === 'ASC' ? 'ascendente' : 'descendente'})` : ''}
                 `;
                 
                 updatePagination('scores-pagination', page, data.total_pages, loadScores);
@@ -732,7 +736,6 @@
             }
         }
 
-        // Función para cargar canciones
         async function loadSongs(page = 1, search = '') {
             try {
                 let url = `/api/songs?page=${page}&per_page=${perPage}&sort_by=${songsSortBy}&sort_order=${songsSortOrder}`;
@@ -749,7 +752,7 @@
                 data.songs.forEach(song => {
                     const row = document.createElement('tr');
                     row.classList.add('song-clickable');
-                    row.setAttribute('onclick', `openSongModal('${song.title.replace(/'/g, "\\'")}', '${song.artist.replace(/'/g, "\\'")}')`);
+                    row.setAttribute('onclick', `openSongModal('${escapeJsStr(song.title)}', '${escapeJsStr(song.artist)}')`);
                     row.innerHTML = `
                         <td>${song.artist}</td>
                         <td><strong>${song.title}</strong></td>
@@ -761,7 +764,6 @@
                 
                 document.getElementById('songs-info').innerHTML = `
                     Mostrando ${((page - 1) * perPage) + 1} a ${Math.min(page * perPage, data.total)} de ${formatNumber(data.total)} registros
-                    ${songsSortBy !== 'Title' || songsSortOrder !== 'ASC' ? `(ordenado por ${songsSortBy} ${songsSortOrder === 'ASC' ? 'ascendente' : 'descendente'})` : ''}
                 `;
                 
                 updatePagination('songs-pagination', page, data.total_pages, (newPage) => {
@@ -777,7 +779,6 @@
             }
         }
 
-        // Función para cargar puntajes en el modal
         async function loadModalScores(page = 1) {
             try {
                 const playerFilter = document.getElementById('modal-search-player').value;
@@ -788,6 +789,7 @@
                 let url = `/api/scores?page=${page}&per_page=${perPage}&sort_by=${modalSortBy}&sort_order=${modalSortOrder}`;
                 if (playerFilter) url += `&player=${encodeURIComponent(playerFilter)}`;
                 if (songFilter) url += `&song=${encodeURIComponent(songFilter)}`;
+                if (modalArtistFilter) url += `&artist=${encodeURIComponent(modalArtistFilter)}`;
                 if (difficultyFilter && difficultyFilter !== 'all') {
                     url += `&difficulty=${difficultyFilter}`;
                 }
@@ -811,8 +813,8 @@
                     if (score.medley && score.duet) modeClass = 'badge-mode-combo';
                     
                     row.innerHTML = `
-                        <td><span class="player-badge" onclick="openPlayerModal('${score.player.replace(/'/g, "\\'")}')">${score.player}</span></td>
-                        <td><span class="song-clickable" onclick="openSongModal('${score.title.replace(/'/g, "\\'")}', '${score.artist.replace(/'/g, "\\'")}')">${score.title}</span></td>
+                        <td><span class="player-badge" onclick="openPlayerModal('${escapeJsStr(score.player)}')">${score.player}</span></td>
+                        <td><span class="song-clickable" onclick="openSongModal('${escapeJsStr(score.title)}', '${escapeJsStr(score.artist)}')">${score.title}</span></td>
                         <td>${score.artist}</td>
                         <td><span class="badge bg-primary">${formatNumber(score.score)}</span></td>
                         <td><span class="badge badge-difficulty-${score.difficulty}">${score.difficulty_text}</span></td>
@@ -823,7 +825,7 @@
                 });
                 
                 document.getElementById('modal-scores-info').innerHTML = `
-                    Mostrando ${((page - 1) * perPage) + 1} a ${Math.min(page * perPage, data.total)} de ${formatNumber(data.total)} registros
+                    Mostrando ${data.total === 0 ? 0 : ((page - 1) * perPage) + 1} a ${Math.min(page * perPage, data.total)} de ${formatNumber(data.total)} registros
                 `;
                 
                 updatePagination('modal-scores-pagination', page, data.total_pages, loadModalScores);
@@ -835,56 +837,46 @@
             }
         }
 
-        // Función para abrir modal de canción
         function openSongModal(title, artist) {
             modalType = 'song';
-            modalFilterValue = `${title} - ${artist}`;
+            modalFilterValue = title;
+            modalArtistFilter = artist;
             document.getElementById('detailModalLabel').innerHTML = `<i class="fas fa-music"></i> Detalles de canción: ${title} - ${artist}`;
-            // Establecer filtro de canción en el modal
-            document.getElementById('modal-search-song').value = title; // Asumimos que el título es suficiente, pero podría necesitar artista
+            document.getElementById('modal-search-song').value = title;
             document.getElementById('modal-search-player').value = '';
             document.getElementById('modal-filter-difficulty').value = 'all';
             document.getElementById('modal-filter-mode').value = 'all';
-            // Resetear ordenamiento del modal
             modalSortBy = 'Score';
             modalSortOrder = 'DESC';
             updateSortIcons('modal', modalSortBy, modalSortOrder);
-            // Cargar datos
             loadModalScores(1);
-            // Mostrar modal
-            var myModal = new bootstrap.Modal(document.getElementById('detailModal'));
+            const myModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('detailModal'));
             myModal.show();
         }
 
-        // Función para abrir modal de jugador
         function openPlayerModal(player) {
             modalType = 'player';
             modalFilterValue = player;
+            modalArtistFilter = '';
             document.getElementById('detailModalLabel').innerHTML = `<i class="fas fa-user"></i> Detalles de jugador: ${player}`;
-            // Establecer filtro de jugador en el modal
             document.getElementById('modal-search-player').value = player;
             document.getElementById('modal-search-song').value = '';
             document.getElementById('modal-filter-difficulty').value = 'all';
             document.getElementById('modal-filter-mode').value = 'all';
-            // Resetear ordenamiento del modal
             modalSortBy = 'Score';
             modalSortOrder = 'DESC';
             updateSortIcons('modal', modalSortBy, modalSortOrder);
-            // Cargar datos
             loadModalScores(1);
-            // Mostrar modal
-            var myModal = new bootstrap.Modal(document.getElementById('detailModal'));
+            const myModal = bootstrap.Modal.getOrCreateInstance(document.getElementById('detailModal'));
             myModal.show();
         }
 
-        // Función para actualizar paginación (con botones Inicio y Final)
         function updatePagination(elementId, currentPage, totalPages, callback) {
             const pagination = document.getElementById(elementId);
             pagination.innerHTML = '';
             
             if (totalPages <= 1) return;
             
-            // Botón Inicio
             const firstLi = document.createElement('li');
             firstLi.className = `page-item ${currentPage === 1 ? 'disabled' : ''}`;
             firstLi.innerHTML = `<a class="page-link" href="#" title="Ir a la primera página"><i class="fas fa-fast-backward"></i> Inicio</a>`;
@@ -894,7 +886,6 @@
             });
             pagination.appendChild(firstLi);
             
-            // Números de página
             let startPage = Math.max(1, currentPage - 2);
             let endPage = Math.min(totalPages, currentPage + 2);
             
@@ -953,7 +944,6 @@
                 pagination.appendChild(lastPageLi);
             }
             
-            // Botón Final
             const lastLi = document.createElement('li');
             lastLi.className = `page-item ${currentPage === totalPages ? 'disabled' : ''}`;
             lastLi.innerHTML = `<a class="page-link" href="#" title="Ir a la última página">Final <i class="fas fa-fast-forward"></i></a>`;
@@ -964,9 +954,7 @@
             pagination.appendChild(lastLi);
         }
 
-        // Función para exportar datos (solo desde la pestaña principal)
         async function exportScores() {
-            // ... (igual que antes)
             try {
                 const playerFilter = document.getElementById('search-player').value;
                 const songFilter = document.getElementById('search-song').value;
@@ -1079,7 +1067,6 @@
             
             syncPerPageSelects();
             
-            // Event listeners para selectores de registros por página
             document.querySelectorAll('.per-page-select').forEach(select => {
                 select.addEventListener('change', function() {
                     perPage = parseInt(this.value);
@@ -1099,7 +1086,6 @@
                 });
             });
             
-            // Event listeners para filtros de puntajes
             document.getElementById('search-player').addEventListener('input', debounce(() => {
                 loadScores(1);
             }, 500));
@@ -1116,7 +1102,6 @@
                 loadScores(1);
             });
             
-            // Event listeners para búsqueda de canciones
             document.getElementById('search-songs').addEventListener('input', debounce(() => {
                 const searchTerm = document.getElementById('search-songs').value;
                 loadSongs(1, searchTerm);
@@ -1127,13 +1112,11 @@
                 loadSongs(1, searchTerm);
             });
             
-            // Event listener para filtro de jugadores
             document.getElementById('filter-players').addEventListener('input', debounce(() => {
                 const filter = document.getElementById('filter-players').value;
                 loadPlayers(filter);
             }, 500));
             
-            // Botón limpiar filtros principal
             document.getElementById('clear-filters').addEventListener('click', () => {
                 document.getElementById('search-player').value = '';
                 document.getElementById('search-song').value = '';
@@ -1146,11 +1129,10 @@
                 showAlert('Filtros y ordenamiento restablecidos', 'info');
             });
             
-            // Botón limpiar filtros del modal
             document.getElementById('modal-clear-filters').addEventListener('click', () => {
                 document.getElementById('modal-search-player').value = '';
                 if (modalType === 'song') {
-                    document.getElementById('modal-search-song').value = modalFilterValue.split(' - ')[0]; // mantener la canción
+                    document.getElementById('modal-search-song').value = modalFilterValue;
                 } else if (modalType === 'player') {
                     document.getElementById('modal-search-player').value = modalFilterValue;
                 }
@@ -1162,12 +1144,10 @@
                 loadModalScores(1);
             });
             
-            // Event listeners para filtros del modal
             document.getElementById('modal-search-player').addEventListener('input', debounce(() => {
                 loadModalScores(1);
             }, 500));
             
-            // El campo de canción en modal es solo lectura, pero si cambia (por si acaso)
             document.getElementById('modal-search-song').addEventListener('input', debounce(() => {
                 loadModalScores(1);
             }, 500));
@@ -1180,10 +1160,8 @@
                 loadModalScores(1);
             });
             
-            // Botón exportar principal
             document.getElementById('export-btn').addEventListener('click', exportScores);
             
-            // Actualizar cuando se cambia de pestaña
             document.querySelectorAll('#myTab button').forEach(tab => {
                 tab.addEventListener('shown.bs.tab', event => {
                     if (event.target.id === 'players-tab') {
